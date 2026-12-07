@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0b0e14">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Family Arcade</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0e14; overflow: hidden;
+    touch-action: none; user-select: none; -webkit-user-select: none;
+    font-family: system-ui, sans-serif; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  button { font-family: inherit; font-weight: 700; border: 0; border-radius: 14px; }
+  #startBtn { position: fixed; left: 50%; bottom: 5%; transform: translateX(-50%);
+    padding: 14px 40px; font-size: 22px; background: #4cd964; color: #06210d; display: none; }
+  #fireBtn { position: fixed; right: 5%; bottom: 6%; width: 92px; height: 92px; border-radius: 50%;
+    font-size: 20px; background: #ff5252; color: #fff; box-shadow: 0 0 24px #ff525288; display: none; }
+  #modeBar { position: fixed; left: 0; right: 0; top: 72px; display: none; justify-content: center; gap: 8px; }
+  #modeBar button { padding: 10px 14px; font-size: 16px; background: #222a3c; color: #cfd6e6; }
+  #modeBar button.on { background: #4aa3ff; color: #04162b; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="modeBar">
+  <button data-m="hockey">Air Hockey</button>
+  <button data-m="archery">Archery</button>
+  <button data-m="worms">Worms</button>
+</div>
+<button id="startBtn">START</button>
+<button id="fireBtn">FIRE</button>
+<script src="/client.js"></script>
+</body>
+</html>
