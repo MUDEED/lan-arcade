@@ -181,6 +181,7 @@ const MODES = {
   hockey: require('./games/hockey')(ctx),
   archery: require('./games/archery')(ctx),
   worms: require('./games/worms')(ctx),
+  spear: require('./games/spear')(ctx),
 };
 const mode = () => MODES[game.mode];
 mode().init();
@@ -281,7 +282,7 @@ setInterval(() => {
 }, 1000 / 60);
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log('\nFamily Arcade is running.  Games: Air Hockey, Archery, Worms\n');
+  console.log('\nFamily Arcade is running.  Games: Air Hockey, Archery, Worms, Spear Duel\n');
   const urls = lanUrls();
   if (!urls.length) console.log(`  Open: http://localhost:${PORT}`);
   for (const u of urls) {

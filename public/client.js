@@ -4,7 +4,7 @@
   const isTV = location.pathname.startsWith('/tv');
   const COLORS = ['#ff5252', '#4aa3ff', '#4cd964', '#ffd54a'];
   const NAMES = ['RED', 'BLUE', 'GREEN', 'YELLOW'];
-  const MODE_NAMES = { hockey: 'Air Hockey', archery: 'Archery', worms: 'Worms' };
+  const MODE_NAMES = { hockey: 'Air Hockey', archery: 'Archery', worms: 'Worms', spear: 'Spear Duel' };
   const HALF = 500, PAD_LEN = 170, PAD_TOP = 450, PAD_T = 26, R = 18;
   const PAD_RANGE = HALF - PAD_LEN / 2;
 
@@ -33,7 +33,12 @@
   let dirty = false;
   const dispPads = [0, 0, 0, 0];
   const popups = [];
-  let prevArrows = 0, lastBoomId = 0, boomAt = 0;
+  let prevArrows = 0, wTx = 500, wasMyTurn = false;
+  const seenBooms = new Set(), fxs = [];
+  const WEAPON_NAMES = { bazooka: 'Bazooka', grenade: 'Grenade', arrow: 'Arrow', rain: 'Bomb Rain', teleport: 'Teleport' };
+  let aimInit = false, prevSt = '', lastEvId = 0;
+  const flash = [0, 0, 0, 0];
+  const spearPops = [];
 
   function connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -43,7 +48,7 @@
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
       if (m.t === 'hello') urls = m.urls || [];
-      else if (m.t === 'you') { mySide = m.side; hTarget = 0; aim = { x: 0, y: 150 }; }
+      else if (m.t === 'you') { mySide = m.side; hTarget = 0; aim = { x: 0, y: 150 }; aimInit = false; }
       else if (m.t === 'terrain') ter = { v: m.v, h: m.h };
       else if (m.t === 's') { snap = m; snapAt = performance.now(); }
     };
@@ -75,10 +80,28 @@
         const s = sw();
         const sx = (e.clientX - W / 2) / s + 500;
         const sy = (e.clientY - H / 2) / s + 300;
-        const dx = sx - t.x, dy = t.y - 8 - sy;
+        if (t.w === 'rain' || t.w === 'teleport') {
+          wTx = clamp(sx, 10, 990);
+        } else {
+          const dx = sx - t.x, dy = t.y - 8 - sy;
+          let a = (Math.atan2(dy, dx) * 180) / Math.PI;
+          if (a < 0) a = dx >= 0 ? 0 : 180;
+          wAim = { a, p: clamp(Math.hypot(dx, dy) / 2.4, 5, 100) };
+        }
+        dirty = true;
+      }
+    }
+    else if (snap.mode === 'spear') {
+      const fx = g.figs && g.figs[mySide];
+      if (fx != null && (down || e.buttons || e.pointerType === 'touch')) {
+        const s = sw();
+        const sx = (e.clientX - W / 2) / s + 500;
+        const sy = (e.clientY - H / 2) / s + 300;
+        const dx = sx - fx, dy = 450 - sy;
         let a = (Math.atan2(dy, dx) * 180) / Math.PI;
         if (a < 0) a = dx >= 0 ? 0 : 180;
         wAim = { a, p: clamp(Math.hypot(dx, dy) / 2.4, 5, 100) };
+        aimInit = true;
         dirty = true;
       }
     }
@@ -92,6 +115,9 @@
   const keys = {};
   addEventListener('keydown', (e) => {
     keys[e.key] = true;
+    if (snap && snap.mode === 'worms' && !isTV && '12345'.includes(e.key) && e.key.length === 1) {
+      send({ t: 'weapon', w: ['bazooka', 'grenade', 'arrow', 'rain', 'teleport'][Number(e.key) - 1] });
+    }
     if (e.key === ' ' || e.key === 'Enter') {
       if (fireBtn.style.display !== 'none') fireBtn.click();
       else if (startBtn.style.display !== 'none') startBtn.click();
@@ -117,16 +143,35 @@
       if (dirty) send({ t: 'aim', x: aim.x, y: aim.y });
     } else if (mode === 'worms') {
       const g = snap.g;
-      if (g.turn === mySide && g.phase === 'aim') {
-        if (l || r || u || dn) {
+      const me = g.tanks && g.tanks[mySide];
+      const myTurn = g.turn === mySide && g.phase === 'aim' && snap.st === 'playing';
+      if (myTurn && me) {
+        if (!wasMyTurn) { wAim = { a: me.a, p: me.p }; wTx = me.tx; }
+        if (me.w === 'rain' || me.w === 'teleport') {
+          if (l || r) { wTx = clamp(wTx + (r ? 6 : 0) - (l ? 6 : 0), 10, 990); dirty = true; }
+        } else if (l || r || u || dn) {
           wAim.a = clamp(wAim.a + (l ? 1 : 0) - (r ? 1 : 0), 0, 180);
           wAim.p = clamp(wAim.p + (u ? 1 : 0) - (dn ? 1 : 0), 5, 100);
           dirty = true;
         }
-        if (dirty) send({ t: 'aim', a: wAim.a, p: wAim.p });
-      } else if (g.tanks && g.tanks[mySide]) {
-        wAim = { a: g.tanks[mySide].a, p: g.tanks[mySide].p };
+        if (dirty) send({ t: 'aim', a: wAim.a, p: wAim.p, tx: wTx });
+      } else if (me) {
+        wAim = { a: me.a, p: me.p };
+        wTx = me.tx;
       }
+      wasMyTurn = myTurn;
+    }
+    else if (mode === 'spear') {
+      const g = snap.g;
+      if (snap.st === 'countdown' && prevSt !== 'countdown') aimInit = false;
+      prevSt = snap.st;
+      if (!aimInit && g.aim && g.aim[mySide]) { wAim = { a: g.aim[mySide].a, p: g.aim[mySide].p }; aimInit = true; }
+      if (l || r || u || dn) {
+        wAim.a = clamp(wAim.a + (l ? 1 : 0) - (r ? 1 : 0), 0, 180);
+        wAim.p = clamp(wAim.p + (u ? 1 : 0) - (dn ? 1 : 0), 5, 100);
+        dirty = true;
+      }
+      if (dirty) send({ t: 'aim', a: wAim.a, p: wAim.p });
     }
     dirty = false;
   }, 16);
@@ -138,6 +183,11 @@
   });
   fireBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); send({ t: 'fire' }); });
   fireBtn.addEventListener('click', () => { if (!('ontouchstart' in window)) send({ t: 'fire' }); });
+  const weaponBar = document.getElementById('weaponBar');
+  weaponBar.addEventListener('click', (e) => {
+    const w = e.target && e.target.dataset && e.target.dataset.w;
+    if (w) send({ t: 'weapon', w });
+  });
   modeBar.addEventListener('click', (e) => {
     const m = e.target && e.target.dataset && e.target.dataset.m;
     if (m) send({ t: 'mode', mode: m });
@@ -258,7 +308,12 @@
   function drawWorms(now) {
     const g = snap.g;
     if (ter.v !== g.tv && now - lastTerReq > 700) { lastTerReq = now; send({ t: 'needTerrain' }); }
-    if (g.boom && g.boom.id !== lastBoomId) { lastBoomId = g.boom.id; boomAt = now; }
+    for (const b of g.booms) {
+      if (seenBooms.has(b[0])) continue;
+      seenBooms.add(b[0]);
+      if (seenBooms.size > 300) seenBooms.clear();
+      fxs.push({ x: b[1], y: b[2], r: b[3], kind: b[4], at: now });
+    }
     ctx.save();
     ctx.translate(W / 2, H / 2);
     ctx.scale(sw(), sw());
@@ -295,23 +350,126 @@
         const bob = Math.sin(now / 160) * 4;
         ctx.fillStyle = COLORS[s];
         ctx.beginPath(); ctx.moveTo(cx, cy - 46 + bob); ctx.lineTo(cx - 8, cy - 58 + bob); ctx.lineTo(cx + 8, cy - 58 + bob); ctx.closePath(); ctx.fill();
-        // aim preview: dotted line, length = power
-        const len = 20 + t.p * 1.3;
-        ctx.setLineDash([2, 9]); ctx.strokeStyle = '#fff'; ctx.lineWidth = 4;
-        ctx.beginPath(); ctx.moveTo(cx + Math.cos(ang) * 30, cy - Math.sin(ang) * 30);
-        ctx.lineTo(cx + Math.cos(ang) * (30 + len), cy - Math.sin(ang) * (30 + len)); ctx.stroke();
-        ctx.setLineDash([]);
+        if (t.w === 'rain' || t.w === 'teleport') {
+          // target marker: vertical line to the ground at the chosen spot
+          const tx = s === mySide && !isTV ? wTx : t.tx;
+          const gy = ter.h ? ter.h[clamp(Math.round(tx), 0, 999)] : 450;
+          ctx.setLineDash([6, 8]); ctx.strokeStyle = t.w === 'rain' ? '#ffb020' : '#4aa3ff'; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.moveTo(tx, 10); ctx.lineTo(tx, gy); ctx.stroke(); ctx.setLineDash([]);
+          if (t.w === 'rain') {
+            ctx.fillStyle = '#ffb020';
+            for (let i = 0; i < 5; i++) { ctx.beginPath(); ctx.arc(tx + (i - 2) * 45, 24, 7, 0, Math.PI * 2); ctx.fill(); }
+          } else {
+            ctx.strokeStyle = '#4aa3ff'; ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.arc(tx, gy - 10, 14, 0, Math.PI * 2); ctx.stroke();
+          }
+        } else {
+          // aim preview: dotted line, length = power
+          const len = 20 + t.p * 1.3;
+          ctx.setLineDash([2, 9]); ctx.strokeStyle = '#fff'; ctx.lineWidth = 4;
+          ctx.beginPath(); ctx.moveTo(cx + Math.cos(ang) * 30, cy - Math.sin(ang) * 30);
+          ctx.lineTo(cx + Math.cos(ang) * (30 + len), cy - Math.sin(ang) * (30 + len)); ctx.stroke();
+          ctx.setLineDash([]);
+        }
       }
     }
-    if (g.proj) {
-      ctx.fillStyle = '#ffe9a8'; ctx.shadowColor = '#ffb020'; ctx.shadowBlur = 14;
-      ctx.beginPath(); ctx.arc(g.proj[0], g.proj[1], 6, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+    for (const p of g.projs) {
+      const [type, x, y, vx, vy] = p;
+      if (type === 'arrow') {
+        const a = Math.atan2(vy, vx);
+        ctx.strokeStyle = '#f2e6c8'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(x - Math.cos(a) * 26, y - Math.sin(a) * 26); ctx.lineTo(x, y); ctx.stroke();
+        ctx.fillStyle = '#ff6b6b'; ctx.beginPath(); ctx.arc(x, y, 3.5, 0, Math.PI * 2); ctx.fill();
+      } else if (type === 'grenade') {
+        ctx.fillStyle = '#4c8a3c'; ctx.strokeStyle = '#1d3a16'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        if (Math.floor(now / 120) % 2 === 0) { ctx.fillStyle = '#ff5252'; ctx.beginPath(); ctx.arc(x, y - 8, 3, 0, Math.PI * 2); ctx.fill(); }
+      } else if (type === 'bomb') {
+        ctx.fillStyle = '#8a8fa3'; ctx.strokeStyle = '#ffb020'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      } else {
+        ctx.fillStyle = '#ffe9a8'; ctx.shadowColor = '#ffb020'; ctx.shadowBlur = 14;
+        ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+      }
     }
-    const ba = (now - boomAt) / 500;
-    if (g.boom && ba < 1) {
-      ctx.globalAlpha = 1 - ba;
-      ctx.fillStyle = '#ff9a2e';
-      ctx.beginPath(); ctx.arc(g.boom.x, g.boom.y, g.boom.r * (0.6 + 0.7 * ba), 0, Math.PI * 2); ctx.fill();
+    for (let i = fxs.length - 1; i >= 0; i--) {
+      const f = fxs[i], age = (now - f.at) / 500;
+      if (age >= 1) { fxs.splice(i, 1); continue; }
+      ctx.globalAlpha = 1 - age;
+      ctx.fillStyle = f.kind === 1 ? '#4aa3ff' : '#ff9a2e';
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r * (0.6 + 0.7 * age), 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+  }
+
+  // ---------- spear duel ----------
+  function drawSpear(now) {
+    const g = snap.g;
+    if (g.ev && g.ev.id !== lastEvId) {
+      lastEvId = g.ev.id;
+      flash[g.ev.tgt] = now;
+      spearPops.push({ ...g.ev, t0: now });
+    }
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.scale(sw(), sw());
+    ctx.translate(-500, -300);
+    ctx.beginPath(); ctx.rect(0, 0, 1000, 600); ctx.clip();
+    const sky = ctx.createLinearGradient(0, 0, 0, 500);
+    sky.addColorStop(0, '#1a2540'); sky.addColorStop(1, '#6b86a8');
+    ctx.fillStyle = sky; ctx.fillRect(0, 0, 1000, 600);
+    ctx.fillStyle = '#5a4630'; ctx.fillRect(0, 500, 1000, 100);
+    ctx.fillStyle = '#5fae4e'; ctx.fillRect(0, 498, 1000, 8);
+
+    const spearLine = (x, y, ang, len, color) => {
+      ctx.strokeStyle = '#d9c9a3'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x - Math.cos(ang) * len, y - Math.sin(ang) * len); ctx.lineTo(x, y); ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(x + Math.cos(ang) * 9, y + Math.sin(ang) * 9);
+      ctx.lineTo(x - Math.cos(ang) * 4 + Math.sin(ang) * 5, y - Math.sin(ang) * 4 - Math.cos(ang) * 5);
+      ctx.lineTo(x - Math.cos(ang) * 4 - Math.sin(ang) * 5, y - Math.sin(ang) * 4 + Math.cos(ang) * 5);
+      ctx.closePath(); ctx.fill();
+    };
+    for (const k of g.stuck) spearLine(k[0], k[1], k[2], 34, COLORS[k[3]]);
+
+    for (let s = 0; s < 4; s++) {
+      const fx = g.figs[s];
+      if (fx == null) continue;
+      const hit = now - flash[s] < 250;
+      const col = hit ? '#ffffff' : COLORS[s];
+      ctx.strokeStyle = col; ctx.lineWidth = 7; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(fx, 468); ctx.lineTo(fx - 9, 500); ctx.moveTo(fx, 468); ctx.lineTo(fx + 9, 500);
+      ctx.moveTo(fx, 440); ctx.lineTo(fx, 468); ctx.stroke();
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(fx, 430, 12, 0, Math.PI * 2); ctx.fill();
+      const am = g.aim[s];
+      if (am) {
+        const ang = (am.a * Math.PI) / 180;
+        const hx = fx + Math.cos(ang) * 20, hy = 450 - Math.sin(ang) * 20;
+        ctx.strokeStyle = col; ctx.lineWidth = 5;
+        ctx.beginPath(); ctx.moveTo(fx, 446); ctx.lineTo(hx, hy); ctx.stroke();
+        if (g.left[s] > 0) spearLine(hx + Math.cos(ang) * 22, hy - Math.sin(ang) * 22, -ang, 40, COLORS[s]);
+        if (s === mySide && !isTV && snap.st === 'playing') {
+          // short aim preview so the arc can be judged but not solved
+          const sp = am.p * 9.5;
+          let x = hx, y = hy, vx = Math.cos(ang) * sp, vy = -Math.sin(ang) * sp;
+          ctx.fillStyle = '#fff';
+          for (let i = 0; i < 14; i++) {
+            for (let j = 0; j < 3; j++) { vy += 520 * 0.014; x += vx * 0.014; y += vy * 0.014; }
+            ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill();
+          }
+        }
+      }
+    }
+    for (const sp of g.spears) spearLine(sp[0], sp[1], Math.atan2(sp[3], sp[2]), 40, COLORS[sp[4]]);
+
+    for (let i = spearPops.length - 1; i >= 0; i--) {
+      const p = spearPops[i], age = (now - p.t0) / 1000;
+      if (age > 1.1) { spearPops.splice(i, 1); continue; }
+      ctx.globalAlpha = Math.min(1, 1.4 - age);
+      const head = p.part === 'head';
+      text(head ? `HEAD! +${p.pts}` : `${p.part} +${p.pts}`, p.x, p.y - 40 - age * 50, head ? 46 : 30, head ? '#ffd54a' : COLORS[p.s]);
       ctx.globalAlpha = 1;
     }
     ctx.restore();
@@ -347,8 +505,21 @@
     modeBar.style.display = lobby && player ? 'flex' : 'none';
     for (const b of modeBar.children) b.classList.toggle('on', b.dataset.m === mode);
     const canFire = player && snap.st === 'playing' &&
-      ((mode === 'archery' && g.left[mySide] > 0) || (mode === 'worms' && g.turn === mySide && g.phase === 'aim'));
+      (((mode === 'archery' || mode === 'spear') && g.left[mySide] > 0) || (mode === 'worms' && g.turn === mySide && g.phase === 'aim'));
     fireBtn.style.display = canFire ? 'block' : 'none';
+    const myT = mode === 'worms' && player ? g.tanks && g.tanks[mySide] : null;
+    const showWeapons = !!myT && myT.alive && snap.st === 'playing' && g.turn === mySide && g.phase === 'aim';
+    weaponBar.style.display = showWeapons ? 'flex' : 'none';
+    if (showWeapons) {
+      for (const b of weaponBar.children) {
+        const w = b.dataset.w;
+        const ammo = w === 'bazooka' ? '\u221e' : myT.ammo[w];
+        const label = `${WEAPON_NAMES[w]} ${ammo}`;
+        if (b.textContent !== label) b.textContent = label;
+        b.disabled = ammo === 0;
+        b.classList.toggle('on', myT.w === w);
+      }
+    }
 
     if (lobby) {
       ctx.fillStyle = 'rgba(8,10,16,.72)';
@@ -362,7 +533,7 @@
         text(`You are ${NAMES[mySide]}`, cx, cy - big * 1.0, big * 0.7, COLORS[mySide]);
         text(`${MODE_NAMES[mode]} · Players: ${n}/4`, cx, cy - big * 0.1, big * 0.42, '#cfd6e6');
         text(n >= 2 ? 'Pick a game above, then START' : 'Waiting for another player…', cx, cy + big * 0.7, big * 0.36, '#cfd6e6');
-        const hint = mode === 'hockey' ? 'Drag left / right' : mode === 'archery' ? 'Drag to aim, tap FIRE' : 'Turn sideways. Drag to aim, FIRE';
+        const hint = mode === 'hockey' ? 'Drag left / right' : mode === 'archery' ? 'Drag to aim, tap FIRE' : mode === 'spear' ? 'Turn sideways. Drag to aim, FIRE. Head = 5!' : 'Turn sideways. Pick a weapon, drag to aim, FIRE';
         text(hint, cx, cy + big * 1.35, big * 0.32, '#8892a8');
       } else {
         text('Game is full', cx, cy, big * 0.6);
@@ -379,9 +550,14 @@
     } else if (snap.st === 'playing') {
       if (mode === 'worms') {
         const t = g.turn >= 0 ? NAMES[g.turn] : '';
-        if (g.phase === 'aim') text(`${t}'s turn  ${g.timer}s`, cx, big * 2.3, big * 0.42, COLORS[g.turn]);
+        if (g.phase === 'aim') {
+          const tk = g.tanks[g.turn];
+          text(`${t}'s turn  ${g.timer}s  \u00b7  ${tk ? WEAPON_NAMES[tk.w] : ''}`, cx, big * 2.3, big * 0.42, COLORS[g.turn]);
+        }
         const wnd = g.wind, arrows = Math.min(4, Math.ceil(Math.abs(wnd) / 13));
         text(`Wind ${wnd === 0 ? '-' : (wnd < 0 ? '←' : '→').repeat(arrows)}`, cx, big * 2.9, big * 0.34, '#cfd6e6');
+        if (!isTV && H > W * 1.15) text('Rotate phone sideways', cx, H - big * 0.7, big * 0.4, '#ffd54a');
+      } else if (mode === 'spear') {
         if (!isTV && H > W * 1.15) text('Rotate phone sideways', cx, H - big * 0.7, big * 0.4, '#ffd54a');
       } else if (!isTV && mySide >= 0 && !g.alive[mySide]) {
         text('You are out – watch!', cx, H - big * 0.8, big * 0.4);
@@ -399,6 +575,7 @@
     }
     if (snap.mode === 'hockey') drawHockey(now);
     else if (snap.mode === 'archery') drawArchery(now);
+    else if (snap.mode === 'spear') drawSpear(now);
     else drawWorms(now);
     drawHud();
     drawMessages();

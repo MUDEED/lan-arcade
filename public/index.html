@@ -16,9 +16,13 @@
     padding: 14px 40px; font-size: 22px; background: #4cd964; color: #06210d; display: none; }
   #fireBtn { position: fixed; right: 5%; bottom: 6%; width: 92px; height: 92px; border-radius: 50%;
     font-size: 20px; background: #ff5252; color: #fff; box-shadow: 0 0 24px #ff525288; display: none; }
-  #modeBar { position: fixed; left: 0; right: 0; top: 72px; display: none; justify-content: center; gap: 8px; }
-  #modeBar button { padding: 10px 14px; font-size: 16px; background: #222a3c; color: #cfd6e6; }
+  #modeBar { position: fixed; left: 0; right: 0; top: 72px; display: none; justify-content: center; flex-wrap: wrap; gap: 6px; }
+  #modeBar button { padding: 8px 11px; font-size: 15px; background: #222a3c; color: #cfd6e6; }
   #modeBar button.on { background: #4aa3ff; color: #04162b; }
+  #weaponBar { position: fixed; left: 1.5%; bottom: 4%; display: none; flex-direction: column; gap: 5px; }
+  #weaponBar button { padding: 6px 10px; font-size: 13px; text-align: left; background: #222a3c; color: #cfd6e6; }
+  #weaponBar button.on { background: #ffd54a; color: #2a2000; }
+  #weaponBar button:disabled { opacity: .35; }
 </style>
 </head>
 <body>
@@ -27,6 +31,14 @@
   <button data-m="hockey">Air Hockey</button>
   <button data-m="archery">Archery</button>
   <button data-m="worms">Worms</button>
+  <button data-m="spear">Spear Duel</button>
+</div>
+<div id="weaponBar">
+  <button data-w="bazooka">Bazooka</button>
+  <button data-w="grenade">Grenade</button>
+  <button data-w="arrow">Arrow</button>
+  <button data-w="rain">Bomb Rain</button>
+  <button data-w="teleport">Teleport</button>
 </div>
 <button id="startBtn">START</button>
 <button id="fireBtn">FIRE</button>
